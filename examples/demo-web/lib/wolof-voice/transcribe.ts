@@ -27,22 +27,40 @@ function getGroqKey(): string {
   return k;
 }
 
+type GeminiAsrResult = {
+  original: string;
+  french: string;
+  lang: "fr" | "wo";
+  topic: string;
+  keyFacts: string[];
+};
+
+/**
+ * Transcribe + analyze a voice message via Gemini multimodal in one call:
+ * original (spoken language, verbatim), french (faithful translation), lang,
+ * topic, keyFacts. The prompt is explicitly anti-drift — Gemini must not
+ * "correct" or reinterpret what was said, only transcribe and translate it
+ * faithfully. This is what makes the breakdown (transcript -> topic -> reply)
+ * reliable instead of garbled.
+ */
 async function transcribeWithGemini(
   base64Audio: string,
   mimeType: string,
-): Promise<{ original: string; french: string; lang: "fr" | "wo" } | null> {
+): Promise<GeminiAsrResult | null> {
   const ai = getGemini();
-  const prompt = `Tu reçois un message vocal en wolof et/ou en français. Analyse-le.
+  const prompt = `Tu reçois un message vocal d'une personne qui parle wolof et/ou français. Analyse-le en profondeur, comme une transcription professionnelle.
 
 Tâches :
 1. **lang** : "wo" si wolof (même mélangé avec du français), "fr" si français uniquement.
-2. **original** : transcription mot pour mot dans la langue parlée, sans reformulation.
-3. **french** : traduction française fidèle au sens réel (si lang="fr", identique à "original").
+2. **original** : transcription FIDÈLE, mot pour mot, dans la langue réellement parlée. Ne corrige rien, ne reformule rien, ne "nettoie" pas les hésitations ou répétitions si elles existent vraiment — mais ne les invente pas non plus. Si un mot est ambigu, choisis l'interprétation la plus probable dans le contexte d'une phrase normale, jamais une suite de syllabes sans sens.
+3. **french** : traduction française FIDÈLE AU SENS RÉEL de ce qui a été dit. Préserve l'intention exacte — ne change pas le sujet, ne brode pas, ne complète pas avec des informations non dites.
+4. **topic** : le sujet du message en 3-7 mots français (ex: "présentation personnelle", "question sur les horaires", "réclamation livraison").
+5. **keyFacts** : 0-4 faits concrets extraits, en français, phrases courtes (noms propres, lieux, chiffres mentionnés).
 
-Si tu n'entends rien d'intelligible : tous les champs vides, lang="fr".
+Si l'audio est inintelligible, du bruit, ou ne contient pas de parole claire : tous les champs vides ("" ou []), lang="fr". NE TENTE PAS de deviner un texte à partir de bruit — un champ vide est préférable à une transcription inventée.
 
-Réponds UNIQUEMENT en JSON strict, sans markdown :
-{"lang":"wo"|"fr","original":"...","french":"..."}`;
+Réponds UNIQUEMENT en JSON strict, sans markdown, sans commentaire :
+{"lang":"wo"|"fr","original":"...","french":"...","topic":"...","keyFacts":["...","..."]}`;
 
   const response = await ai.models.generateContent({
     model: "gemini-2.5-flash",
@@ -60,16 +78,21 @@ Réponds UNIQUEMENT en JSON strict, sans markdown :
   const cleaned = raw.replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "").trim();
 
   try {
-    const obj = JSON.parse(cleaned) as { original?: string; french?: string; lang?: string };
+    const obj = JSON.parse(cleaned) as {
+      original?: string; french?: string; lang?: string; topic?: string; keyFacts?: string[];
+    };
     if (!obj.original && !obj.french) return null;
     const lang: "fr" | "wo" = obj.lang === "fr" ? "fr" : "wo";
     return {
       lang,
       original: (obj.original || "").trim(),
       french: (obj.french || obj.original || "").trim(),
+      topic: (obj.topic || "").trim(),
+      keyFacts: Array.isArray(obj.keyFacts) ? obj.keyFacts.filter(Boolean) : [],
     };
   } catch {
-    return { lang: "wo", original: cleaned, french: cleaned };
+    console.warn("[ASR] JSON parse failed, raw:", cleaned.slice(0, 150));
+    return null; // don't guess — better to fall through to Whisper than show garbage
   }
 }
 
@@ -112,9 +135,15 @@ export async function transcribeAudio(
     const g = await transcribeWithGemini(base64Audio, mimeType);
     if (g && (g.original || g.french)) {
       if (g.lang === "fr") {
-        return { text: g.original || g.french, language: "fr" };
+        return { text: g.original || g.french, language: "fr", topic: g.topic, keyFacts: g.keyFacts };
       }
-      return { text: g.french || g.original, language: "wo", original: g.original };
+      return {
+        text: g.french || g.original,
+        language: "wo",
+        original: g.original,
+        topic: g.topic,
+        keyFacts: g.keyFacts,
+      };
     }
   } catch (err) {
     console.warn("[ASR] Gemini failed, falling back to Whisper:", (err as Error).message);

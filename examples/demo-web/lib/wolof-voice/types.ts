@@ -6,6 +6,10 @@ export type TranscriptionResult = {
   language: Lang;
   /** If language === "wo", the original Wolof transcription before translation. */
   original?: string;
+  /** Topic of the message in 3-7 French words, e.g. "présentation personnelle". */
+  topic?: string;
+  /** 0-4 short factual statements extracted from the message, in French. */
+  keyFacts?: string[];
 };
 
 export type ChatMessage = {
