@@ -1,0 +1,20 @@
+{
+  "name": "@wolof-voice-ai/core",
+  "version": "0.1.0",
+  "description": "Speech-to-speech Wolof/French voice AI core: transcription, chat, TTS — provider-agnostic, server-side only.",
+  "license": "MIT",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@google/genai": "^0.3.0",
+    "@breezystack/lamejs": "^1.2.7",
+    "msedge-tts": "^1.3.4"
+  },
+  "devDependencies": {
+    "typescript": "^5.5.0",
+    "@types/node": "^20.0.0"
+  }
+}
